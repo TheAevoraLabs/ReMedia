@@ -4,16 +4,16 @@
 <h1 align="center">ReMedia</h1>
 <p align="center"><strong>PNG &amp; MP4 texture support for the original Caver engine</strong></p>
 <p align="center">
-  <a href="https://github.com/TheAevoraLabs/ReMedia/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/TheAevoraLabs/ReMedia?include_prereleases&label=release"></a>
+  <a href="https://github.com/TheAevoraLabs/ReMedia/releases/tag/v1.0-RC4P"><img alt="Release" src="https://img.shields.io/github/v/release/TheAevoraLabs/ReMedia?include_prereleases&label=release"></a>
   <img alt="Android" src="https://img.shields.io/badge/Android-ARM64%20%7C%20ARMv7-3DDC84">
   <img alt="License GPLv3" src="https://img.shields.io/badge/ReMedia-GPLv3-blue">
 </p>
 
 ReMedia is a compact native extension that backports modern media textures to stock Swordigo 1.4.13. It lets level and mod authors replace an ordinary PVR texture with a PNG or a silent looping MP4 without modifying the engine APK. On ReCaver, the same library detects built-in media support and remains passive.
 
-**0.1.0-alpha is a public test candidate, not a physically qualified production release.** Both Android ABIs compile and pass the recorded static and pixel tests; Kiwi hook installation and device playback remain to be validated.
+**Release 1.0 (RC4P) is a public release candidate, not a physically qualified production release.** Both Android ABIs have been built and checked. The reported startup abort was traced to a separately embedded GlossHook called before initialization. RC4P uses Kiwi’s shared backend and explicit initialization; physical Android playback and lifecycle qualification remain pending.
 
-[Download the alpha mod ZIP and full source](https://github.com/TheAevoraLabs/ReMedia/releases/tag/v0.1.0-alpha) · [Qualification evidence](docs/QUALIFICATION.md)
+[Download Release 1.0 (RC4P)](https://github.com/TheAevoraLabs/ReMedia/releases/tag/v1.0-RC4P) · [Modding guide](docs/MODDING.md) · [Qualification evidence](docs/QUALIFICATION.md) · [Changelog](CHANGELOG.md)
 
 ### Highlights
 - PNG textures with transparency, row orientation and premultiplied alpha.
@@ -24,7 +24,7 @@ ReMedia is a compact native extension that backports modern media textures to st
 
 | Runtime | ReMedia behavior |
 | --- | --- |
-| Stock Swordigo 1.4.13 on Kiwi | Native media hooks, only after exact ABI verification |
+| Stock Swordigo 1.4.13 on Kiwi | Native media hooks via Kiwi shared GlossHook, only after exact ABI verification |
 | ReCaver / ReLaunch | Native media infrastructure retained; zero ReMedia hooks |
 | Other stock versions | Refused safely; no guessed layout or offsets |
 
@@ -32,11 +32,11 @@ ReMedia is a compact native extension that backports modern media textures to st
  
 ## Quick start for mod authors
 1. In the original Kiwi launcher, import the ReMedia ZIP as a mod into a test instance. Enable it if the launcher supports multiple mods. Otherwise copy the matching files from its `libraries/arm64-v8a/` and `libraries/armeabi-v7a/` into Robdigo's own matching `libraries/` folders. Keep all existing Robdigo libraries. Only one ReMedia per process.
-2. Reload the game. No Java or APK patch required. Kiwi's native loader must load `libre-media.so` after `libswordigo.so` is mapped. It supports load-time constructor, JNI_OnLoad and mod_init. Restart the game when adding or removing the library; hot unloading stock hooks is not a normal use case.
+2. Reload the game. No Java or APK patch required. Kiwi’s native loader must load `libre-media.so` after `libswordigo.so` and its shared `libGlossHook.so` backend are mapped. ReMedia borrows that backend and explicitly initializes it before installing any hooks. If required exports are unavailable, no hooks are installed. It supports load-time constructor, JNI_OnLoad and mod_init. Restart the game when adding or removing the library; hot unloading stock hooks is not a normal use case.
 3. Use the same texture name and material/atlas metadata in Ruby that you normally use for a PVR. Put a **PNG** or **MP4** under the mod's `resources/` folder, in the same relative location and with the same stem as the PVR. E.g. existing texture `funnyface` -> `resources/funnyface.png` or `resources/funnyface.mp4`. Keep the `.texture` metadata and existing subtexture bounds. For an explicit filename, specify the PNG/MP4 name. Match the original logical dimensions and aspect ratio. Use lower-case extensions for extensionless lookup.
 4. With the plugin enabled, extensionless texture resolution uses MP4 first, PNG second, then the original stock TEX/PVR/PNG rules. An ordinary PVR or TEX without a media replacement is unaffected. Existing `.tex.png` containers remain TEX, not PNG. Explicit PNG/MP4 paths are supported; no global switching of all textures.
 5. PNGs must be real PNGs (RGBA is recommended), up to 4096x4096. The plugin flips and premultiplies alpha once for the native texture upload.
-6. MP4 textures are **silent, opaque loops**, not cutscenes and not audio playback. Recommended 256–720p, H.264/AVC, yuv420p, 24/30 fps, short loops. No HEVC/HDR/alpha guarantee. Upper bound 2048 pixels per dimension and 2,073,600 pixels total, four active texture streams, 128 MiB input media per video. Use small clips for mobile performance.
+6. MP4 textures are **silent, opaque loops**, not cutscenes and not audio playback. Recommended 256–720p, H.264/AVC, yuv420p, 24/30 fps, short loops. No HEVC/HDR/alpha guarantee. Upper bound 2048 pixels per dimension and 2,073,600 pixels total, four resident texture streams, 128 MiB input media per video. Use small clips for mobile performance.
    ```sh
    ffmpeg -i your_clip.mp4 -an -c:v libx264 -pix_fmt yuv420p -r 24 -vf scale=640:-2 -movflags +faststart funnyface.mp4
    ```
@@ -56,7 +56,7 @@ Android NDK **r27d**, C++17, min API 24, Android Linux host.
 export ANDROID_NDK_HOME=/path/to/android-ndk-r27d
 bash tools/build-android.sh
 ```
-The script builds both variants, using the source-bundled exact SDK subset, stb PNG decoder and GlossHook Android static archives. Output: `dist/libraries/<ABI>/libre-media.so`. Includes JNI + Kiwi and ReCaver modern entry points, no third-party shared hook runtime, no external FFmpeg/codec library. Android NDK media services supply the video decoder. No GLB. The examples directory in the source bundle contains original generated test PNG and silent MP4; they are not installed into game assets by default.
+The script builds both variants, using the source-bundled exact SDK subset and stb PNG decoder, using Kiwi’s shared GlossHook API at runtime. Output: `dist/libraries/<ABI>/libre-media.so`. Includes JNI + Kiwi and ReCaver modern entry points, no bundled hook runtime, no external FFmpeg/codec library. Android NDK media services supply the video decoder. No GLB. The examples directory in the source bundle contains original generated test PNG and silent MP4; they are not installed into game assets by default.
  
 ## License and credits
 Touch Foo: original Swordigo/Caver architecture. Quantum Creeper / Aevora Labs: ReCaver SDK and the media extension. Raijin: inspiration from SWMedia's PNG and video-texture concept (not copied; its source was not available). Android NDK MediaCodec, stb_image and XMDS GlossHook. SDK use is non-commercial under the bundled CESL-SDK license. Original game assets and engine binaries are not included; bring your own legally obtained Swordigo.

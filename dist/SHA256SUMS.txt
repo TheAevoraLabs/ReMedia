@@ -1,0 +1,2 @@
+e57f58cdb7c356bc054422dbd38c0f814939767507d26639bbceb2835707de4a  libraries/arm64-v8a/libre-media.so
+c2e116d568d356976ae92c09f04b92815b80d165492c73daae87653c1e123650  libraries/armeabi-v7a/libre-media.so

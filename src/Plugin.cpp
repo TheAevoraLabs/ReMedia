@@ -5,7 +5,7 @@
 #include <caver/core/ResourceFetch.h>
 #include "Png.hpp"
 #include "Video.hpp"
-#include <Gloss.h>
+#include "HookBackend.hpp"
 #include <android/log.h>
 #include <jni.h>
 #include <dlfcn.h>
@@ -87,7 +87,8 @@ static Api api;
 struct State {
  std::recursive_mutex mutex;
  std::map<Texture*,std::shared_ptr<Video>> video;
- std::vector<GHook> hooks;
+ std::vector<void*> hooks;
+ HookBackend backend;
  void* host=nullptr;
  enum Mode{None,Vanilla,ReCaver,Unsupported} mode=None;
 };
@@ -205,7 +206,7 @@ static void renderHook(Caver::CaverShell* shell,Caver::RenderingContext* ctx){
 }
 template<class T> static bool bind(void* h,T& out,const char* name){out=reinterpret_cast<T>(dlsym(h,name));if(!out)WLOG("Missing symbol: %s",name);return out!=nullptr;}
 struct Hook {const char* name;void* replacement;void** original;void* target=nullptr;};
-static void rollback(State& s){for(auto it=s.hooks.rbegin();it!=s.hooks.rend();++it)GlossHookDelete(*it);s.hooks.clear();}
+static void rollback(State& s){for(auto it=s.hooks.rbegin();it!=s.hooks.rend();++it)s.backend.remove(*it);s.hooks.clear();}
 static bool activate(){
  auto& s=state();std::lock_guard<std::recursive_mutex> l(s.mutex);
  if(s.mode!=State::None)return s.mode!=State::Unsupported;
@@ -227,15 +228,17 @@ static bool activate(){
   {kRender,(void*)renderHook,(void**)&api.origRender}
  };
  for(auto& e:h){e.target=dlsym(s.host,e.name);if(!e.target){WLOG("Missing hook target: %s",e.name);ok=false;}}
- if(ok)for(auto& e:h){GHook a=GlossHook(e.target,e.replacement,e.original);
+ if(ok&&!s.backend.open()){WLOG("Kiwi shared GlossHook unavailable; no hooks installed");return false;}
+ if(ok)for(auto& e:h){ILOG("Installing %s",e.name);void* a=s.backend.install(e.target,e.replacement,e.original);
   if(a)s.hooks.push_back(a);
   if(!a||!*e.original){WLOG("Hook installation failed: %s",e.name);ok=false;break;}}
- if(!ok){rollback(s);s.mode=State::Unsupported;return false;}
- s.mode=State::Vanilla;ILOG("Stock 1.4.13 confirmed; PNG + silent MP4 hooks active");return true;
+ if(!ok){rollback(s);s.backend.close();s.mode=State::Unsupported;return false;}
+ s.mode=State::Vanilla;ILOG("Stock 1.4.13 confirmed; Kiwi shared GlossHook; PNG + silent MP4 hooks active");return true;
 }
 static void shutdown(){
  auto& s=state();std::lock_guard<std::recursive_mutex> l(s.mutex);
  if(s.mode==State::Vanilla){rollback(s);s.video.clear();}
+ s.backend.close();
  // no touching ReCaver engine state
  s.mode=State::None;if(s.host){dlclose(s.host);s.host=nullptr;}
 }

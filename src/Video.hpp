@@ -18,7 +18,9 @@ class Video {
 public:
  int width=0,height=0; GLuint textureId=0; EGLContext context=EGL_NO_CONTEXT;
  // Ownership of a seekable FD is transferred on every path.
+ static bool probeFd(int fd,int64_t bytes,int& width,int& height); // consumes FD, no codec
  bool openFd(int fd,int64_t bytes);
+ bool healthy() const {return started_&&!failed_;}
  bool pump(double now); // produces at most one due frame, nonblocking codec IO.
  const std::vector<uint8_t>& frame() const {return rgba_;}
  ~Video();

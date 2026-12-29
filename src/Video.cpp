@@ -11,6 +11,25 @@ double nowSeconds(){timespec ts{};clock_gettime(CLOCK_MONOTONIC,&ts);return ts.t
 static int param(AMediaFormat* f,const char* key,int fallback){int32_t v=0;return AMediaFormat_getInt32(f,key,&v)?v:fallback;}
 void Video::fail(const char* what){if(!failed_)__android_log_print(ANDROID_LOG_WARN,"ReMedia","MP4 halted: %s",what);failed_=true;}
 Video::~Video(){if(codec_){if(started_)AMediaCodec_stop(codec_);AMediaCodec_delete(codec_);}if(ex_)AMediaExtractor_delete(ex_);if(fd_>=0)close(fd_);}
+bool Video::probeFd(int fd,int64_t bytes,int& w,int& h){
+ w=h=0;
+ if(fd<0)return false;
+ bool ok=false;AMediaExtractor* ex=nullptr;
+ if(bytes>0&&bytes<=128ll*1024*1024){
+  ex=AMediaExtractor_new();
+  if(ex&&AMediaExtractor_setDataSourceFd(ex,fd,0,bytes)==AMEDIA_OK){
+   for(size_t t=0;t<AMediaExtractor_getTrackCount(ex);++t){
+    AMediaFormat* fmt=AMediaExtractor_getTrackFormat(ex,t);const char* mime=nullptr;
+    if(!fmt)continue;
+    bool video=AMediaFormat_getString(fmt,AMEDIAFORMAT_KEY_MIME,&mime)&&mime&&!std::strncmp(mime,"video/",6);
+    if(video){w=param(fmt,AMEDIAFORMAT_KEY_WIDTH,0);h=param(fmt,AMEDIAFORMAT_KEY_HEIGHT,0);}
+    AMediaFormat_delete(fmt);
+    if(video){ok=dimensions(w,h,kMaxVideo)&&size_t(w)*h<=1920u*1080u;break;}
+   }
+  }
+ }
+ if(ex)AMediaExtractor_delete(ex);close(fd);return ok;
+}
 bool Video::openFd(int fd,int64_t bytes) {
  fd_=fd;if(fd<0||bytes<=0||bytes>128ll*1024*1024)return false;
  ex_=AMediaExtractor_new();if(!ex_||AMediaExtractor_setDataSourceFd(ex_,fd,0,bytes)!=AMEDIA_OK)return false;

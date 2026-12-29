@@ -1,5 +1,13 @@
 # Changelog
 
+## Release 1.0 (RC5P) — public prerelease
+
+- Removed the four-resident-video hard rejection. Metadata probing registers media textures without a codec.
+- Real native texture-bind visibility activates decoders; invisible sessions retire while native textures and last frames remain cached.
+- Adaptive working-session/pixel budgets, cooldown and fair lease rotation under resource pressure.
+- Graceful optional same-stem PNG posters, no modification to non-media textures.
+- Both Android ABIs rebuilt; 14 exact stock symbols verified and host scheduler tests passed. Device retest pending.
+
 ## Release 1.0 (RC4P)
 
 - Native loader correction: use Kiwi's already loaded shared GlossHook API rather than embedding a second copy.

@@ -1,12 +1,12 @@
 [mod]
 id = "org.aevora.re-media"
 name = "ReMedia | Media Texture Library"
-version = "1.0-RC4P"
+version = "1.0-RC5P"
 authors = ["Aevora Labs"]
 description = """
 Shared native media extension for stock Swordigo 1.4.13 and Kiwi Launcher.
 Adds PNG texture decoding and silent looping H.264 MP4 material textures.
 ARM64-v8a and ARMv7. On ReCaver, the plugin detects native media support and installs no hooks.
 Infrastructure only: no gameplay, scene, save, or original game resource modifications.
-Release 1.0 (RC4P) — device qualification pending. License: GPL-3.0-only (third-party notices included).
+Release 1.0 (RC5P) — device qualification pending. License: GPL-3.0-only (third-party notices included).
 """

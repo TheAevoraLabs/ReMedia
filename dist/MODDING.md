@@ -10,7 +10,7 @@ No native code is required for ordinary texture replacements. Use a media editor
    ffmpeg -i face_2x.mp4 -an -vf "scale=256:256" -c:v libx264 -pix_fmt yuv420p -movflags +faststart face.mp4
    ```
    Adapt dimensions to the actual material (stock Hiro face is 64×64 at 2x, not 512×512).
-4. ReMedia resolves MP4 first, PNG second, then original formats. Keep video clips short and small. Four resident video textures maximum; both 1x and 2x files may exist, but the engine selects one. Video texture playback is silent and does not substitute for cutscenes.
+4. ReMedia resolves MP4 first, PNG second, then original formats. Keep video clips short and small. There is no fixed four-resident-texture cap; both 1x and 2x files may exist, but the engine selects one. Decoders are opened only when the texture is drawn, idle sessions are released, and heavy workloads may share the bounded decoder pool. Video texture playback is silent and does not substitute for cutscenes.
 5. For a scene-specific material, use CaverRift to decode the scene to source, give the target serialized texture a unique name, and update the associated TextureMapping name. Check and encode the original scene extension:
    ```sh
    CaverRift decode plains_part1.scene plains_part1.scene.rift --format source

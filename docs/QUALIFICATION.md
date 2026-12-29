@@ -28,3 +28,17 @@ Physical stock Kiwi arm64/armv7 tests (actually apply inline hooks; PNG renders 
 On the supplied Android 16 ARM64 crash, libre-media.so+0x2a520 and +0x2069c resolve to GlossHook and remedia::activate. The old static copy branches from the IsInit guard at 0x2a1a8 to abort at 0x2a51c. The correction uses the existing shared library, explicit documented init(false) before installation, and graceful refusal when the required backend API is unavailable. Both Android ABIs were rebuilt as 0.1.1-alpha, then reused unchanged for RC4P. Linux host mock backend lifecycle tests verify missing/incomplete backend rejection and init-before-install/remove/close behavior. Android runtime qualification remains pending.
 
 RC4P publication verification reran the host shared-backend fixture tests and the PNG/YUV pixel suite successfully. Both packaged native binaries matched the 0.1.1-alpha build byte-for-byte; 16 KiB ELF load-segment alignment and Android-only library dependencies were checked. Binary checksums live in dist/SHA256SUMS.txt. These are artifact/host tests, not on-device playback results.
+
+
+## RC5P decoder scheduler candidate
+Both golden ARM64 and ARMv7 binaries export the exact pointer BindTexture symbol (_ZN5Caver16RenderingContext11BindTextureEPNS_7TextureE), providing real draw-use tracking. Both rebuilt plugins resolve 14/14 exact required native symbols; no fixed four-video registration count. The pure policy regression verified 100 cached entries, 12 simultaneous mock decoder sessions, context loss/visibility retirement, reentry, 10/10 progress sharing a three-session budget, cooldown, and pixel budget. This verifies the scheduling policy only; no actual Android device codec concurrency, frame rate or lifecycle results are claimed.
+
+## Flagship stress qualification (RC5P promotion)
+
+The separately delivered ROTN 0.5 stress demo contains 28 logical video roots, each with 1x and 2x alternatives. All 56 actual silent H.264/yuv420p files decoded fully (3,456 frames total, 3,430 distinct within-clip frames), and all posters match video dimensions. Six altered menu/Plains/town scene files were checked against exact CaverRift baseline roundtrips and decoded again after texture-name-only edits. No game audio assets were distributed. The demo is a separate mod and not included in the infrastructure release.
+
+Host-side deterministic scheduler tests use the exact 56 media dimensions from the demo, including deliberately making both resolution alternatives visible at once. All 56 roots obtained sessions within a simulated 120 seconds under 3-, 8-, and 24-session budgets; max active pixel counts remained below 8 Mi pixels. A 1,000-entry cache and 18,000 simulated frames exercised changing visibility, capacity contraction, retry and context loss; 1,640 starts and stops balanced with zero sessions remaining. Tests exercise the production policy, NOT MediaCodec or physical gameplay. Both ELF binaries are unchanged from the RC5P candidate; only docs/tests/distribution metadata were revised for public prerelease. Run:
+```sh
+g++ -std=c++17 -O2 tests/FlagshipStressTest.cpp -o /tmp/remedia-stress
+/tmp/remedia-stress tests/fixtures/flagship-pixels.txt
+```

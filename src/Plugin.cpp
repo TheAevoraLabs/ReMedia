@@ -5,6 +5,7 @@
 #include <caver/core/ResourceFetch.h>
 #include "Png.hpp"
 #include "Video.hpp"
+#include "DecoderScheduler.hpp"
 #include "HookBackend.hpp"
 #include <android/log.h>
 #include <jni.h>
@@ -29,7 +30,7 @@ namespace Caver { class CaverShell; class RenderingContext; }
 namespace remedia {
 #define ILOG(...) __android_log_print(ANDROID_LOG_INFO,"ReMedia",__VA_ARGS__)
 #define WLOG(...) __android_log_print(ANDROID_LOG_WARN,"ReMedia",__VA_ARGS__)
-constexpr size_t kMaxVideoStreams=4;
+constexpr double kVisibleGrace=0.45;
 constexpr size_t kMaxFile=128u*1024*1024;
 static const char kHost[]="libswordigo.so";
 static const char kInitResource[]="_ZN5Caver7Texture16InitWithResourceERKNSt6__ndk112basic_stringIcNS1_11char_traitsIcEENS1_9allocatorIcEEEEf";
@@ -38,6 +39,7 @@ static const char kImageLoad[]="_ZN5Caver5Image12LoadFromFileERKNSt6__ndk112basi
 static const char kParentLoad[]="_ZN5Caver7Texture21LoadFromParentTextureEv";
 static const char kLoad[]="_ZN5Caver7Texture4LoadEv",kUnload[]="_ZN5Caver7Texture6UnloadEv",kDestroy[]="_ZN5Caver7TextureD1Ev";
 static const char kRender[]="_ZN5Caver10CaverShell6RenderEPNS_16RenderingContextE";
+static const char kBindTexture[]="_ZN5Caver16RenderingContext11BindTextureEPNS_7TextureE";
 static const char kCreate[]="_ZN5Caver5Image6CreateEiiNS_11PixelFormatE";
 static const char kPath[]="_ZN5Caver21PathForResourceOfTypeERKNSt6__ndk112basic_stringIcNS0_11char_traitsIcEENS0_9allocatorIcEEEES8_";
 static const char kRead[]="_ZN5Caver29NewByteBufferFromAndroidAssetERKNSt6__ndk112basic_stringIcNS0_11char_traitsIcEENS0_9allocatorIcEEEEPj";
@@ -73,6 +75,7 @@ using ImageLoad=bool(*)(Image*,const std::string&,ImageType,bool);
 using Load=bool(*)(Texture*);
 using TextureVoid=void(*)(Texture*);
 using Render=void(*)(Caver::CaverShell*,Caver::RenderingContext*);
+using BindTexture=void(*)(Caver::RenderingContext*,Texture*);
 using Create=void(*)(Image*,int,int,Caver::PixelFormat);
 using Path=std::string(*)(const std::string&,const std::string&);
 using Read=void*(*)(const std::string&,unsigned*);
@@ -80,13 +83,24 @@ using Cache=std::string(*)(const std::string&,bool);
 using Delete=void(*)(void*);
 struct Api {
  InitResource origResource=nullptr;InitFile origFile=nullptr;ImageLoad origImage=nullptr;
- Load origLoad=nullptr;TextureVoid origUnload=nullptr,origDestroy=nullptr;Render origRender=nullptr;
+ Load origLoad=nullptr;TextureVoid origUnload=nullptr,origDestroy=nullptr;Render origRender=nullptr;BindTexture origBindTexture=nullptr;
  Create create=nullptr;TextureVoid parentLoad=nullptr;Path path=nullptr;Read read=nullptr;Cache cache=nullptr;Delete release=nullptr;
 };
 static Api api;
+struct MediaInfo {std::string path;int width=0,height=0;};
+struct MediaTexture {
+ MediaInfo info;
+ GLuint textureId=0;
+ EGLContext context=EGL_NO_CONTEXT;
+ double lastBound=0,activeSince=0,lastServed=0,retryAt=0;
+ unsigned failures=0;
+ std::unique_ptr<Video> decoder;
+};
 struct State {
  std::recursive_mutex mutex;
- std::map<Texture*,std::shared_ptr<Video>> video;
+ std::map<Texture*,MediaTexture> video;
+ double frameTime=0,capacityRetry=0;
+ size_t capacity=DecoderBudget{}.sessions;
  std::vector<void*> hooks;
  HookBackend backend;
  void* host=nullptr;
@@ -125,7 +139,7 @@ static int mediaFd(const std::string& p,int64_t& length){
  while(written<v.size()){ssize_t n=write(fd,v.data()+written,v.size()-written);if(n<0&&errno==EINTR)continue;if(n<=0){close(fd);return -1;}written+=size_t(n);}
  if(lseek(fd,0,SEEK_SET)<0){close(fd);return -1;}length=v.size();return fd;
 }
-struct LoadScope {Texture* owner;std::shared_ptr<Video> prepared;};
+struct LoadScope {Texture* owner;std::unique_ptr<MediaInfo> prepared;};
 static thread_local LoadScope* current=nullptr;
 static bool initFileHook(Texture* t,const std::string& path,ImageType type,float scale){
  if((png(path)||mp4(path))&&std::isfinite(scale)&&scale>0){
@@ -152,13 +166,21 @@ static bool imageHook(Image* i,const std::string& p,ImageType type,bool flip) {
  if(type!=Caver::ImageTypePNG)return api.origImage(i,p,type,flip);
  if(mp4(p)){
   if(!current||!current->owner||!flip)return false;
-  auto& s=state();{std::lock_guard<std::recursive_mutex> l(s.mutex);if(s.video.size()>=kMaxVideoStreams)return false;}
-  int64_t length=0;int fd=mediaFd(p,length);if(fd<0){WLOG("MP4 asset unavailable: %s",p.c_str());return false;}
-  auto v=std::make_shared<Video>();
-  if(!v->openFd(fd,length)){WLOG("MP4 decoder unavailable: %s",p.c_str());return false;}
-  // Initial native texture allocation. A later render uploads the first actual decoded frame.
-  if(!assign(i,v->width,v->height,v->frame(),true))return false;
-  current->prepared=std::move(v);ILOG("MP4 prepared: %s",p.c_str());return true;
+  int64_t length=0;int fd=mediaFd(p,length);
+  auto v=std::make_unique<MediaInfo>();v->path=p;
+  // Size probing does not open a MediaCodec instance. All valid videos can
+  // register their native texture, even when the working decoder pool is busy.
+  const bool valid=Video::probeFd(fd,length,v->width,v->height);
+  std::vector<uint8_t> bytes,poster;int w=0,h=0;
+  const std::string posterPath=p.substr(0,p.size()-4)+".png";
+  bool hasPoster=readBytes(posterPath,bytes,64u*1024*1024)&&decodePng(bytes.data(),bytes.size(),flip,poster,w,h);
+  if(!valid){WLOG("MP4 metadata unavailable: %s",p.c_str());return hasPoster&&assign(i,w,h,poster,true);}
+  if(!hasPoster||w!=v->width||h!=v->height){
+   poster.assign(size_t(v->width)*v->height*4,0);
+   for(size_t k=3;k<poster.size();k+=4)poster[k]=255;
+  }
+  if(!assign(i,v->width,v->height,poster,true))return false;
+  current->prepared=std::move(v);ILOG("MP4 registered (lazy decoder): %s",p.c_str());return true;
  }
  if(png(p)){
   std::vector<uint8_t> encoded,rgba;int w=0,h=0;
@@ -170,36 +192,88 @@ static bool imageHook(Image* i,const std::string& p,ImageType type,bool flip) {
 static bool loadHook(Texture* t){
  Texture* r=root(t);if(!r||!mp4(r->ResourcePath()))return api.origLoad(t);
  auto& s=state();{std::lock_guard<std::recursive_mutex> l(s.mutex);auto it=s.video.find(r);
-  if(t!=r&&it!=s.video.end()&&r->GLTexture()&&t->Parent()->GLTexture()==r->GLTexture()&&it->second->context==eglGetCurrentContext()){api.parentLoad(t);return true;}
+  if(t!=r&&it!=s.video.end()&&r->GLTexture()&&t->Parent()->GLTexture()==r->GLTexture()&&it->second.context==eglGetCurrentContext()){api.parentLoad(t);return true;}
   s.video.erase(r);
  }
  LoadScope scope{r,{}};LoadScope* previous=current;current=&scope;
  bool ok=api.origLoad(t);current=previous;
  if(ok&&scope.prepared&&r->GLTexture()&&eglGetCurrentContext()!=EGL_NO_CONTEXT){
-  auto v=std::move(scope.prepared);v->textureId=r->GLTexture();v->context=eglGetCurrentContext();
+  MediaTexture v;v.info=std::move(*scope.prepared);v.textureId=r->GLTexture();v.context=eglGetCurrentContext();
   std::lock_guard<std::recursive_mutex> l(s.mutex);s.video[r]=std::move(v);
  }
  return ok;
 }
 static void unloadHook(Texture* t){forget(t);api.origUnload(t);}
 static void destroyHook(Texture* t){forget(t);api.origDestroy(t);}
+static void bindTextureHook(Caver::RenderingContext* ctx,Texture* t){
+ // Use the real engine draw binding, not texture loading/refcounts, to
+ // distinguish visible surfaces from the texture library's retained cache.
+ if(t){
+  auto& s=state();std::lock_guard<std::recursive_mutex> l(s.mutex);
+  Texture* r=root(t);auto it=s.video.find(r);
+  if(it!=s.video.end()&&it->second.context==eglGetCurrentContext()&&it->second.textureId==r->GLTexture())
+   it->second.lastBound=s.frameTime>0?s.frameTime:nowSeconds();
+ }
+ api.origBindTexture(ctx,t);
+}
 static void renderHook(Caver::CaverShell* shell,Caver::RenderingContext* ctx){
  auto context=eglGetCurrentContext();
- if(context!=EGL_NO_CONTEXT){
+ {
   auto& s=state();std::lock_guard<std::recursive_mutex> l(s.mutex);
-  if(!s.video.empty()){
-   GLint old=0,alignment=4;glGetIntegerv(GL_TEXTURE_BINDING_2D,&old);glGetIntegerv(GL_UNPACK_ALIGNMENT,&alignment);
-   const double now=nowSeconds();
-   for(auto& pair:s.video){auto& v=*pair.second;
-    // Never write into another EGL context or a recycled GL name. Stock
-    // Texture::Unload/::~Texture own deletion and clear this record first.
-    if(v.context!=context||!v.textureId||pair.first->GLTexture()!=v.textureId||!glIsTexture(v.textureId))continue;
-    if(!v.pump(now))continue;
-    glBindTexture(GL_TEXTURE_2D,v.textureId);glPixelStorei(GL_UNPACK_ALIGNMENT,1);
+  const double now=nowSeconds();s.frameTime=now;
+  if(s.capacityRetry&&now>=s.capacityRetry){s.capacity=DecoderBudget{}.sessions;s.capacityRetry=0;}
+  if(context==EGL_NO_CONTEXT){
+   for(auto& pair:s.video)pair.second.decoder.reset();
+  }else if(!s.video.empty()){
+   std::vector<Texture*> keys;std::vector<DecoderDemand> demand;
+   keys.reserve(s.video.size());demand.reserve(s.video.size());
+   for(auto& pair:s.video){
+    auto& e=pair.second;
+    const bool valid=e.context==context&&e.textureId&&pair.first->GLTexture()==e.textureId;
+    const bool visible=valid&&e.lastBound>0&&now-e.lastBound<=kVisibleGrace;
+    keys.push_back(pair.first);
+    demand.push_back({size_t(e.info.width)*e.info.height,visible,bool(e.decoder),e.activeSince,e.lastServed,e.retryAt});
+   }
+   DecoderBudget budget;budget.sessions=s.capacity;
+   auto plan=planDecoders(demand,now,budget);
+   for(auto i:plan.stop){
+    auto& e=s.video.at(keys[i]);e.decoder.reset();
+    ILOG("MP4 decoder suspended: %s",e.info.path.c_str());
+   }
+   if(plan.start<keys.size()){
+    auto& e=s.video.at(keys[plan.start]);
+    auto v=std::make_unique<Video>();int64_t length=0;int fd=mediaFd(e.info.path,length);
+    const bool opened=v->openFd(fd,length);
+    if(opened&&v->width==e.info.width&&v->height==e.info.height){
+     e.decoder=std::move(v);e.activeSince=e.lastServed=now;e.failures=0;e.retryAt=0;
+     ILOG("MP4 decoder activated: %s (%dx%d)",e.info.path.c_str(),e.info.width,e.info.height);
+    }else{
+     ++e.failures;e.retryAt=now+std::min(12.0,2.0*double(e.failures));
+     // On a device with fewer codec slots than the conservative pool
+     // budget, temporarily contract to its usable working set. The poster
+     // remains registered and will be retried/rotated, never permanently lost.
+     size_t active=0;for(auto& p:s.video)if(p.second.decoder)++active;
+     if(!opened&&fd>=0&&active>0){s.capacity=std::min(s.capacity,active);s.capacityRetry=now+8;}
+     WLOG("MP4 codec deferred (retry): %s",e.info.path.c_str());
+    }
+   }
+   GLint old=0,alignment=4;bool saved=false;
+   for(auto& pair:s.video){
+    auto& e=pair.second;if(!e.decoder)continue;
+    if(e.context!=context||!e.textureId||pair.first->GLTexture()!=e.textureId||!glIsTexture(e.textureId)){
+     e.decoder.reset();continue;
+    }
+    e.lastServed=now;
+    auto& v=*e.decoder;
+    const bool updated=v.pump(now);
+    if(!v.healthy()){e.decoder.reset();e.retryAt=now+5;continue;}
+    if(!updated)continue;
+    if(!saved){glGetIntegerv(GL_TEXTURE_BINDING_2D,&old);glGetIntegerv(GL_UNPACK_ALIGNMENT,&alignment);saved=true;}
+    glBindTexture(GL_TEXTURE_2D,e.textureId);glPixelStorei(GL_UNPACK_ALIGNMENT,1);
     glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
     glTexSubImage2D(GL_TEXTURE_2D,0,0,0,v.width,v.height,GL_RGBA,GL_UNSIGNED_BYTE,v.frame().data());
    }
-   glPixelStorei(GL_UNPACK_ALIGNMENT,alignment);glBindTexture(GL_TEXTURE_2D,GLuint(old));
+   if(saved){glPixelStorei(GL_UNPACK_ALIGNMENT,alignment);glBindTexture(GL_TEXTURE_2D,GLuint(old));}
   }
  }
  api.origRender(shell,ctx);
@@ -225,7 +299,8 @@ static bool activate(){
   {kLoad,(void*)loadHook,(void**)&api.origLoad},
   {kUnload,(void*)unloadHook,(void**)&api.origUnload},
   {kDestroy,(void*)destroyHook,(void**)&api.origDestroy},
-  {kRender,(void*)renderHook,(void**)&api.origRender}
+  {kRender,(void*)renderHook,(void**)&api.origRender},
+  {kBindTexture,(void*)bindTextureHook,(void**)&api.origBindTexture}
  };
  for(auto& e:h){e.target=dlsym(s.host,e.name);if(!e.target){WLOG("Missing hook target: %s",e.name);ok=false;}}
  if(ok&&!s.backend.open()){WLOG("Kiwi shared GlossHook unavailable; no hooks installed");return false;}
@@ -233,7 +308,7 @@ static bool activate(){
   if(a)s.hooks.push_back(a);
   if(!a||!*e.original){WLOG("Hook installation failed: %s",e.name);ok=false;break;}}
  if(!ok){rollback(s);s.backend.close();s.mode=State::Unsupported;return false;}
- s.mode=State::Vanilla;ILOG("Stock 1.4.13 confirmed; Kiwi shared GlossHook; PNG + silent MP4 hooks active");return true;
+ s.mode=State::Vanilla;ILOG("Stock 1.4.13 confirmed; Kiwi shared GlossHook; visibility-scheduled PNG + silent MP4 hooks active");return true;
 }
 static void shutdown(){
  auto& s=state();std::lock_guard<std::recursive_mutex> l(s.mutex);

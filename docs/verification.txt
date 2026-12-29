@@ -1,4 +1,8 @@
-arm64-v8a stock identity OK, 13/13 native symbols, ReCaver markers found, exports, dependencies and ELF 16KiB load alignment OK
-sha256 43717a75feb5a9574db3ac505deb705213571f266d734bc4a4f22ebc9f45be1b
-armeabi-v7a stock identity OK, 13/13 native symbols, ReCaver markers found, exports, dependencies and ELF 16KiB load alignment OK
-sha256 b03988e10c75b1213ab6facc521db98e4c53dd26971993e4e69892d303af0f82
+RC5P exact candidate native artifacts (previous device-identity audit 14/14 each ABI)
+ARM64 SHA256 3240abf55324edee59d2d37b3820b99c8fbb979d56e1f967987b5dde249e81f0
+ARMv7 SHA256 4593b5e3d87d7575971bd9ec0e8a025c91965a9efbd9f7b4f0f6296777abbbbd
+all-visible cap=3 served=56/56 peak=3 peakPixels=1572864 starts=180 stops=177
+all-visible cap=8 served=56/56 peak=8 peakPixels=2293760 starts=480 stops=472
+all-visible cap=24 served=56/56 peak=24 peakPixels=5898240 starts=1440 stops=1416
+mixed 1000 cached, 18000 frames: served=56 peak=18 starts=1640 stops=1640, final active=0
+Physical Android testing pending.

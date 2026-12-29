@@ -1,0 +1,5 @@
+/build/
+/dist/libraries/
+*.log
+*.zip
+*.so

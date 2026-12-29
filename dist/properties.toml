@@ -1,0 +1,11 @@
+[mod]
+id = "org.aevora.re-media"
+name = "ReMedia (PNG + MP4)"
+version = "0.1.0-alpha"
+authors = ["Aevora Labs"]
+description = """
+Native PNG and silent MP4 texture backport for stock Swordigo 1.4.13.
+Supports ARM64 and ARMv7. ReCaver detection leaves its native media implementation untouched.
+No GLB, no game assets, no Java patches. This is a public alpha test candidate; physical Android playback is pending.
+See README.md for installation, asset naming, and the recommended encoding.
+"""

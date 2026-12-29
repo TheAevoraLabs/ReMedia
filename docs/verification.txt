@@ -1,0 +1,4 @@
+arm64-v8a stock identity OK, 13/13 native symbols, ReCaver markers found, exports, dependencies and ELF 16KiB load alignment OK
+sha256 43717a75feb5a9574db3ac505deb705213571f266d734bc4a4f22ebc9f45be1b
+armeabi-v7a stock identity OK, 13/13 native symbols, ReCaver markers found, exports, dependencies and ELF 16KiB load alignment OK
+sha256 b03988e10c75b1213ab6facc521db98e4c53dd26971993e4e69892d303af0f82

@@ -42,3 +42,11 @@ Host-side deterministic scheduler tests use the exact 56 media dimensions from t
 g++ -std=c++17 -O2 tests/FlagshipStressTest.cpp -o /tmp/remedia-stress
 /tmp/remedia-stress tests/fixtures/flagship-pixels.txt
 ```
+
+## RC6P compatibility candidate (supersedes RC5P ReCaver no-hook behavior)
+- Exact official ReLaunch APK hash e09fd2ccf49f229cc54b7938faf3287faadf133e1344ee27c441466cb7efff3c verified. Source checkpoint 8c049c02; Build IDs ac5191cf29f3aa1341cf7b84e3b6db801038dd71 (4764 ARM64), 63de165eb5d80314426868373afbe255bdc0ebcc (4763 ARMv7).
+- ARM64 and ARMv7 export all 25 compatibility function identities, including eight NativeHook target functions. Actual ARMv7 Open stores texture GL name at +48 (not stock +44); original decoder width/height at +40/+44, GL name +88, initialized +105. ARM64 SDK fields match the original native Open/Close. The separate exact ReCaver header is used in the patch TU; no raw offsets/signature casts to host object layouts and no foreign boost::shared_ptr crossing the boundary. Friend access changes no layout.
+- Both new dual ABI libraries compiled with NDK r27d (API24). Version rule 1.0–1.4 and exact symbol preflight; future/unknown versions passive. Only 1.4 release exact ELF/layout inspected here; earlier builds that expose missing APIs refuse hooks, and other earlier ABI layouts require further qualification.
+- Actual GIF 3-frame pixel/timing/loop checked with sanitizer (LeakSanitizer disabled due sandbox); truncated input at every byte and oversized logical screen rejected. Decoder policy and full flagship scheduling regressions pass (host simulations).
+- Vulkan path calls native VulkanBackendUploadTexture/VulkanBackendUpdateRGBA8; never raw GL on Vulkan. ReCaver's existing Vulkan update uses synchronous one-shot staging; performance not yet measured. Physical device actual NativeHook installation, video/alpha/GIF, pause/resume and Vulkan validation are pending.
+- No new engine binary or public release. See MED-01 TODO.

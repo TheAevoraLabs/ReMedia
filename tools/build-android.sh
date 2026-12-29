@@ -6,7 +6,7 @@ T="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
 for abi in arm64-v8a armeabi-v7a;do
   if [[ "$abi" = arm64-v8a ]]; then triple=aarch64-linux-android24; extra=();else triple=armv7a-linux-androideabi24;extra=(-mthumb -DREMEDIA_STOCK_ARMV7=1);fi
   mkdir -p "dist/libraries/$abi" "build/$abi"
-  "$T/clang++" --target="$triple" "${extra[@]}" -std=c++17 -O2 -fPIC -fvisibility=hidden -ffunction-sections -fdata-sections -DANDROID -I sdk/include -I thirdparty/boost -I thirdparty -shared -static-libstdc++ -Wl,--gc-sections,--exclude-libs,ALL,--no-undefined,-soname,libre-media.so,-z,max-page-size=16384 src/Plugin.cpp src/Video.cpp src/Png.cpp -llog -ldl -lGLESv1_CM -lEGL -lmediandk -lm -o "build/$abi/libre-media.so"
+  "$T/clang++" --target="$triple" "${extra[@]}" -std=c++17 -D_LIBCPP_ENABLE_CXX17_REMOVED_AUTO_PTR -O2 -fPIC -fvisibility=hidden -ffunction-sections -fdata-sections -DANDROID -I sdk/include -I thirdparty/boost -I thirdparty -shared -static-libstdc++ -Wl,--gc-sections,--exclude-libs,ALL,--no-undefined,-soname,libre-media.so,-z,max-page-size=16384 src/Plugin.cpp src/RecaverPatch.cpp src/Video.cpp src/Png.cpp -llog -ldl -lGLESv1_CM -lEGL -lmediandk -lm -o "build/$abi/libre-media.so"
   "$T/llvm-strip" --strip-unneeded -o "dist/libraries/$abi/libre-media.so" "build/$abi/libre-media.so"
   "$T/llvm-readelf" -d -lW --dyn-syms "dist/libraries/$abi/libre-media.so" > "build/$abi/ELF.txt"
   sha256sum "dist/libraries/$abi/libre-media.so"

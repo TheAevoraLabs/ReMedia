@@ -1,23 +1,33 @@
-# ReMedia — Media Texture Library
-**Release 1.0 (RC5P), public prerelease** · Aevora Labs · GPL-3.0-only
+# ReMedia — PNG, MP4 and GIF media textures
+Aevora Labs · Release 1.0 RC6P compatibility **test candidate** · GPL-3.0-only for ReMedia-authored source.
 
-ReMedia is infrastructure for mod authors, not a gameplay mod. It enables real PNG and silent looping MP4 material textures on the supported stock Swordigo 1.4.13 Android engine. It includes ARM64-v8a and armeabi-v7a native libraries. On ReCaver, its native media subsystem remains in control.
+Native media extension with two independent host paths:
+- Original Swordigo 1.4.13, Kiwi: existing shared GlossHook backend with exact stock ELF identity checks; PNG, silent looping H.264 and timed GIF textures.
+- ReCaver Android 1.0–1.4: NativeHook compatibility patch, subject to required exact native symbol/interface availability. Verified statically against official 1.4 builds 4764/4763. Existing engine VideoDecoderFactory, AndroidVideoDecoder object, VideoManager, texture lifecycle and Vulkan backend stay in control. Only defective engine entry points are replaced. Native VFS FD input, private unlink-on-open temporary files for packaged media, safe YUV handling and visibility-bounded codec scheduling; Vulkan native RGBA8 upload/update, GLES uses native initial texture plus GL subimage updates.
+- ReCaver 1.5 or newer/unknown: no hooks are installed. The permanent in-engine repair and GIF support are specified in [MED-01](RECAVER-1.5-MEDIA-TODO.md). Earlier releases missing required interfaces are refused safely; older exact runtime layouts are not separately hardware-qualified.
 
 ## Install
-Import this ZIP into Kiwi as a mod. Enable it alongside your texture/content mod if your launcher supports multiple mods. Otherwise, copy the corresponding `libraries/<ABI>/libre-media.so` into your content mod's matching folders. Preserve its other native libraries. Keep only one ReMedia instance and do not combine it with another plugin hooking the same media functions. Restart after changing the enabled library set.
+Import the library ZIP into Kiwi or ReLaunch as a mod. Use one ReMedia instance in a process, remove/disable RC5P and any duplicate included copy or competing media hooks. Restart completely. If your launcher cannot combine mods, embed the matching `libraries/<ABI>/libre-media.so` in your content package, keeping other libraries intact. The ZIP contains no game assets or engine binary.
 
-## Use
-Use the exact original texture stem under `resources/` in your content mod, e.g. `face_2x.png` / `face.png` or the same names with `.mp4`. The library resolves MP4 first, then PNG, then stock formats. Keep UV/atlas dimensions and normal/high resolution variants. PNG supports transparency. MP4 must be a short, silent H.264/AVC, yuv420p loop. There is no four-resident-video cap. Inactive textures keep a poster or last frame while their decoder is released; visible videos share a bounded adaptive working pool. No audio, HEVC or GLB support is introduced by this library.
+## Authoring
+Same-stem files under `resources/` are recognized: e.g. `face.png`, `face.mp4`, or `face.gif`; provide `face_2x.*` if using high-resolution textures. For extensionless names, MP4 takes priority over GIF; stock then checks PNG and original formats; ReCaver retains its ordinary static texture rules. Do not leave both MP4 and GIF if you want GIF to win. Explicit PNG remains static. Match original logical dimensions and atlas UVs.
+- PNG: RGBA 4096x4096 maximum, transparency preserved.
+- MP4: short, silent, opaque AVC (H.264), yuv420p. 2048 max dimension, 2,073,600 total pixels and 128 MiB file limit; no promise for HEVC/HDR/audio. Only drawn media acquire bounded codec sessions, posters remain visible on resource exhaustion.
+- GIF: animated, premultiplied alpha, variable delays (minimum 20 ms), infinite looping. Max 2048 each dimension, 256 frames, 32 MiB fully decoded per asset and 96 MiB global registered GIF bytes. Use small images.
+See [modding guide](MODDING.md).
 
-The detailed guide is in `MODDING.md`. More documentation and source are at https://github.com/TheAevoraLabs/ReMedia.
+## Build
+Android NDK r27d on Linux (API 24, C++17). Exact SDK and transitive Boost 1.42.0 subset included.
+```sh
+export ANDROID_NDK_HOME=/path/to/android-ndk-r27d
+bash tools/build-android.sh
+bash tools/package.sh
+```
+Both ARM64 and ARMv7. No FFmpeg binary, Java changes or new loader dependencies. ReCaver uses NativeHook; stock uses Kiwi shared GlossHook. The sources link Android MediaCodec.
 
-## Compatibility and qualification
-This RC5P uses Kiwi's already loaded GlossHook library and explicitly initializes its documented API before installing hooks. Unknown stock builds or missing required backend exports receive no hooks. ReCaver receives no hooks. Both native binaries were built and checked; the previous pre-initialization abort was traced to the embedded GlossHook and removed. Host mock lifecycle tests passed; actual physical Android installation, playback, renderer behavior, and long-running lifecycle tests remain pending.
-
-There are no bundled scenes, game assets, saves, demo overrides, Java patches, or engine binaries.
+## Qualification
+Both Android ELF candidates compiled; exact 25 required ReCaver identities checked in both shipped 1.4 host ABIs, and accessed SDK layouts checked against released decoder machine code. Host GIF pixels/timing, scheduler, and stock regression tests pass. No physical Android GPU/MediaCodec test here. Test both Vulkan and GLES1, scene transitions/reload/suspend. `adb logcat -s ReMedia CaverVideo`: expected `ReCaver media compatibility active through NativeHook`, `ReCaver native decoder registered (Vulkan)` (or GLES), then `Decoded MP4 first frame/loop`.
+See [qualification history](QUALIFICATION.md) for exact limits.
 
 ## License
-The ReMedia-authored implementation is GNU GPL v3.0 only. Third-party notices and SDK license are in `licenses/`. Source for this RC5P prerelease accompanies the library ZIP. The previous public RC4P remains at https://github.com/TheAevoraLabs/ReMedia/releases/tag/v1.0-RC4P.
-
-## Decoder lifetime correction
-The engine’s actual BindTexture call tracks visibility. New media are probed without opening a codec; invisible videos release the codec after a short grace period and keep their last native GL texture. A bounded, adaptive working pool budgets active sessions and pixels rather than cached texture names. More than four visible videos are permitted, subject to actual device resources. Heavy workloads rotate playback; codec failures retain the poster and retry. Host scheduler tests are not physical decoder concurrency tests.
+Original ReMedia code GPL-3.0-only. SDK remains CESL-SDK (sdk/LICENSE); Boost, stb_image and GlossHook keep their notices (licenses). Touch Foo: original Caver architecture. Quantum Creeper / Aevora Labs: ReCaver SDK and extension. Raijin: media texture concept inspiration.

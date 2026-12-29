@@ -4,6 +4,8 @@
 #include <caver/render/Image.h>
 #include <caver/core/ResourceFetch.h>
 #include "Png.hpp"
+#include "Gif.hpp"
+#include "RecaverPatch.hpp"
 #include "Video.hpp"
 #include "DecoderScheduler.hpp"
 #include "HookBackend.hpp"
@@ -87,7 +89,7 @@ struct Api {
  Create create=nullptr;TextureVoid parentLoad=nullptr;Path path=nullptr;Read read=nullptr;Cache cache=nullptr;Delete release=nullptr;
 };
 static Api api;
-struct MediaInfo {std::string path;int width=0,height=0;};
+struct MediaInfo {std::string path;int width=0,height=0;std::unique_ptr<GifFrames> gif;};
 struct MediaTexture {
  MediaInfo info;
  GLuint textureId=0;
@@ -113,6 +115,8 @@ static bool ends(const std::string& s,const char* ext){
 }
 static bool png(const std::string& p){return ends(p,".png")&&!ends(p,".tex.png");}
 static bool mp4(const std::string& p){return ends(p,".mp4");}
+static bool gif(const std::string& p){return ends(p,".gif");}
+static bool animated(const std::string& p){return mp4(p)||gif(p);}
 static Texture* root(Texture* p){for(int i=0;p&&p->Parent()&&i<32;++i)p=p->Parent();return p&&!p->Parent()?p:nullptr;}
 static void forget(Texture* t){auto& s=state();std::lock_guard<std::recursive_mutex> l(s.mutex);s.video.erase(t);}
 struct HostBytes {
@@ -142,17 +146,17 @@ static int mediaFd(const std::string& p,int64_t& length){
 struct LoadScope {Texture* owner;std::unique_ptr<MediaInfo> prepared;};
 static thread_local LoadScope* current=nullptr;
 static bool initFileHook(Texture* t,const std::string& path,ImageType type,float scale){
- if((png(path)||mp4(path))&&std::isfinite(scale)&&scale>0){
+ if((png(path)||animated(path))&&std::isfinite(scale)&&scale>0){
   bool ok=api.origFile(t,path,Caver::ImageTypePNG,scale);if(ok)forget(t);return ok;
  }bool ok=api.origFile(t,path,type,scale);if(ok)forget(t);return ok;
 }
 static bool initResourceHook(Texture* t,const std::string& name,float scale){
  if(!std::isfinite(scale)||scale<=0)return api.origResource(t,name,scale);
- if(png(name)||mp4(name)){
+ if(png(name)||animated(name)){
   if(initFileHook(t,api.path(name,""),Caver::ImageTypePNG,scale)||initFileHook(t,name,Caver::ImageTypePNG,scale))return true;
  }else if(!ends(name,".pvr")&&!ends(name,".tex")&&!ends(name,".tex.png")){
   // MP4 then PNG, stock .tex/.pvr otherwise. Only matching resource stems.
-  for(const char* ext:{"mp4","png"})if(initFileHook(t,api.path(name,ext),Caver::ImageTypePNG,scale))return true;
+  for(const char* ext:{"mp4","gif","png"})if(initFileHook(t,api.path(name,ext),Caver::ImageTypePNG,scale))return true;
  }
  bool ok=api.origResource(t,name,scale);if(ok)forget(t);return ok;
 }
@@ -164,6 +168,15 @@ static bool assign(Image* i,int w,int h,const std::vector<uint8_t>& p,bool premu
 }
 static bool imageHook(Image* i,const std::string& p,ImageType type,bool flip) {
  if(type!=Caver::ImageTypePNG)return api.origImage(i,p,type,flip);
+ if(gif(p)){
+  if(!current||!current->owner||!flip)return false;
+  std::vector<uint8_t> bytes;auto v=std::make_unique<MediaInfo>();v->path=p;v->gif=std::make_unique<GifFrames>();
+  if(!readBytes(p,bytes,32u*1024*1024)||!decodeGif(bytes.data(),bytes.size(),flip,*v->gif)){WLOG("GIF decode rejected: %s",p.c_str());return false;}
+  v->width=v->gif->width;v->height=v->gif->height;
+  std::vector<uint8_t> first(v->gif->frame(),v->gif->frame()+v->gif->frameBytes());
+  if(!assign(i,v->width,v->height,first,true))return false;
+  current->prepared=std::move(v);ILOG("GIF registered: %s",p.c_str());return true;
+ }
  if(mp4(p)){
   if(!current||!current->owner||!flip)return false;
   int64_t length=0;int fd=mediaFd(p,length);
@@ -190,7 +203,7 @@ static bool imageHook(Image* i,const std::string& p,ImageType type,bool flip) {
  return api.origImage(i,p,type,flip);
 }
 static bool loadHook(Texture* t){
- Texture* r=root(t);if(!r||!mp4(r->ResourcePath()))return api.origLoad(t);
+ Texture* r=root(t);if(!r||!animated(r->ResourcePath()))return api.origLoad(t);
  auto& s=state();{std::lock_guard<std::recursive_mutex> l(s.mutex);auto it=s.video.find(r);
   if(t!=r&&it!=s.video.end()&&r->GLTexture()&&t->Parent()->GLTexture()==r->GLTexture()&&it->second.context==eglGetCurrentContext()){api.parentLoad(t);return true;}
   s.video.erase(r);
@@ -231,6 +244,7 @@ static void renderHook(Caver::CaverShell* shell,Caver::RenderingContext* ctx){
     auto& e=pair.second;
     const bool valid=e.context==context&&e.textureId&&pair.first->GLTexture()==e.textureId;
     const bool visible=valid&&e.lastBound>0&&now-e.lastBound<=kVisibleGrace;
+    if(e.info.gif)continue;
     keys.push_back(pair.first);
     demand.push_back({size_t(e.info.width)*e.info.height,visible,bool(e.decoder),e.activeSince,e.lastServed,e.retryAt});
    }
@@ -259,7 +273,17 @@ static void renderHook(Caver::CaverShell* shell,Caver::RenderingContext* ctx){
    }
    GLint old=0,alignment=4;bool saved=false;
    for(auto& pair:s.video){
-    auto& e=pair.second;if(!e.decoder)continue;
+    auto& e=pair.second;
+    if(e.info.gif){
+     if(e.context!=context||!e.textureId||pair.first->GLTexture()!=e.textureId||!glIsTexture(e.textureId)||e.lastBound<=0||now-e.lastBound>kVisibleGrace)continue;
+     const double dt=e.lastServed>0?now-e.lastServed:0;e.lastServed=now;
+     if(!e.info.gif->advance(dt))continue;
+     if(!saved){glGetIntegerv(GL_TEXTURE_BINDING_2D,&old);glGetIntegerv(GL_UNPACK_ALIGNMENT,&alignment);saved=true;}
+     glBindTexture(GL_TEXTURE_2D,e.textureId);glPixelStorei(GL_UNPACK_ALIGNMENT,1);
+     glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
+     glTexSubImage2D(GL_TEXTURE_2D,0,0,0,e.info.width,e.info.height,GL_RGBA,GL_UNSIGNED_BYTE,e.info.gif->frame());continue;
+    }
+    if(!e.decoder)continue;
     if(e.context!=context||!e.textureId||pair.first->GLTexture()!=e.textureId||!glIsTexture(e.textureId)){
      e.decoder.reset();continue;
     }
@@ -287,7 +311,7 @@ static bool activate(){
  if(!s.host)s.host=dlopen(kHost,RTLD_NOW|RTLD_NOLOAD);
  if(!s.host){WLOG("No Caver host yet; waiting for loader init");return false;}
  if(dlsym(s.host,"recaver_query_service_v1")||dlsym(s.host,"_ZN5Caver12VideoManager8InstanceEv")){
-  s.mode=State::ReCaver;ILOG("ReCaver detected: native media enabled, ZERO hooks installed");return true;
+  s.mode=State::ReCaver;return activateRecaver(s.host);
  }
  HostId id;dl_iterate_phdr(identify,&id);
  if(!id.exact){s.mode=State::Unsupported;WLOG("Unknown vanilla ABI: no hooks installed");return false;}
@@ -308,13 +332,13 @@ static bool activate(){
   if(a)s.hooks.push_back(a);
   if(!a||!*e.original){WLOG("Hook installation failed: %s",e.name);ok=false;break;}}
  if(!ok){rollback(s);s.backend.close();s.mode=State::Unsupported;return false;}
- s.mode=State::Vanilla;ILOG("Stock 1.4.13 confirmed; Kiwi shared GlossHook; visibility-scheduled PNG + silent MP4 hooks active");return true;
+ s.mode=State::Vanilla;ILOG("Stock 1.4.13 confirmed; Kiwi shared GlossHook; visibility-scheduled PNG + silent MP4 + GIF hooks active");return true;
 }
 static void shutdown(){
  auto& s=state();std::lock_guard<std::recursive_mutex> l(s.mutex);
  if(s.mode==State::Vanilla){rollback(s);s.video.clear();}
+ if(s.mode==State::ReCaver)shutdownRecaver();
  s.backend.close();
- // no touching ReCaver engine state
  s.mode=State::None;if(s.host){dlclose(s.host);s.host=nullptr;}
 }
 }

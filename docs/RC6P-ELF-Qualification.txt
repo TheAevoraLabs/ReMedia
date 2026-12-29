@@ -1,0 +1,6 @@
+arm64-v8a exact 1.4 released host build ID; 25/25 symbols; native exports and 16 KiB ELF alignment OK
+SHA256 477cca18ed795a6467feac14653949f7b2fdf92957597898230e98fa69f96368
+armeabi-v7a exact 1.4 released host build ID; 25/25 symbols; native exports and 16 KiB ELF alignment OK
+SHA256 ce03d32777ed846390b65da607c23320d3df4b87acc9bed5a4ce8907b131d1a7
+
+SDK compatibility source: CaverEngine 8c049c02, copied decoder/texture headers with friend-only access declaration; no layout changes.

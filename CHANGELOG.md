@@ -22,3 +22,8 @@ This is the same native ARM64/ARMv7 build delivered as the 0.1.1-alpha loader-fi
 ## 0.1.0-alpha
 
 Initial native PNG and silent MP4 backport with stock build-ID checks and ReCaver pass-through.
+
+## 1.0-RC6P — compatibility test candidate
+- ReCaver <=1.4 NativeHook decoder repair, retained native manager, VFS-aware input and actual engine Vulkan texture backend.
+- GIF frames, alpha, variable delays and bounded decode memory on stock and supported ReCaver.
+- Permanent CaverEngine 1.5 MED-01 TODO; no release-server or engine changes. Actual Android qualification pending.
